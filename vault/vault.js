@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PARKS Vault: chat with your own files, local only. Node stdlib, no dependencies.
+// PARKS Vault 1.01: chat with your own files, local only. Node stdlib, no dependencies.
 // Launch: node vault.js  (opens http://127.0.0.1:8769)
 // Ollama optional: OLLAMA_HOST default http://127.0.0.1:11434
 const http = require('http');
@@ -7,24 +7,43 @@ const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
 
-const PORT = process.env.VAULT_PORT || 8769;
-const OLLAMA = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
+const PORT = process.env.VAULT_PORT === undefined ? 8769 : Number(process.env.VAULT_PORT);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) { console.error('VAULT_PORT must be a number from 1 to 65535.'); process.exit(1); }
+function ollamaBase(raw) {
+  let v = String(raw || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
+  return v;
+}
+const OLLAMA = ollamaBase(process.env.OLLAMA_HOST);
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'vault.json');
 
 function load() {
-  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
+  let raw;
+  try { raw = fs.readFileSync(DATA_FILE, 'utf8'); }
   catch { return { docs: [] }; }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.docs)) throw new Error('docs missing');
+    parsed.docs = parsed.docs.filter(d => d && Array.isArray(d.chunks));
+    return parsed;
+  } catch {
+    const aside = DATA_FILE + '.broken-' + Date.now();
+    try { fs.renameSync(DATA_FILE, aside); console.error('vault.json was unreadable, moved aside to ' + aside + ' and started empty.'); } catch {}
+    return { docs: [] };
+  }
 }
 function save(db) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+  const tmp = DATA_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.renameSync(tmp, DATA_FILE);
 }
 let db = load();
 
 const STOP = new Set('the a an and or of to in is are was were for on with as by at from this that it be has have had not but what when where who how why can you your i me my we our they them their'.split(' '));
 function words(s) {
-  return (String(s).toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/g) || []).filter(w => !STOP.has(w));
+  return (String(s).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu) || []).filter(w => !STOP.has(w));
 }
 function chunkText(text, size = 900) {
   const paras = String(text).split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
@@ -39,6 +58,7 @@ function chunkText(text, size = 900) {
   return chunks;
 }
 function search(query, limit = 6) {
+  query = String(query || '');
   const q = words(query);
   const qset = new Set(q);
   const scored = [];
@@ -101,15 +121,18 @@ button.red-btn{background:#d92323}.doc{border-top:1px solid #999;padding:8px 0;d
 <h2 style="margin-top:24px">Answer</h2><div id="answer">Add a document, then ask a question.</div>
 <h2>Sources</h2><div id="sources"></div></section>
 </main><script>
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 async function refresh(){
   const d=await (await fetch('/api/docs')).json();
   document.getElementById('docs').innerHTML=d.docs.length?d.docs.map(x=>
-    '<div class="doc"><span>'+x.name+' <span class="muted">('+x.chunks+' chunks)</span></span><button onclick="del(\\''+x.id+'\\')">x</button></div>').join('')
+    '<div class="doc"><span>'+esc(x.name)+' <span class="muted">('+x.chunks+' chunks)</span></span><button onclick="del(\\''+x.id+'\\')">x</button></div>').join('')
     :'<p class="muted">Empty. Add your first document.</p>';
   try{const m=await (await fetch('/api/models')).json();
     const sel=document.getElementById('model');
+    const cur=sel.value;
+    sel.length=1;
     m.models.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);});
-    if(m.models.length)sel.value=m.models[0];
+    sel.value=m.models.includes(cur)?cur:(m.models[0]||'');
   }catch(e){}
 }
 async function addDoc(){
@@ -130,7 +153,7 @@ async function ask(){
   document.getElementById('answer').textContent='Searching the vault...';
   const r=await (await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,model})})).json();
   document.getElementById('answer').textContent=r.answer;
-  document.getElementById('sources').innerHTML=r.sources.map(s=>'<div class="src"><b>'+s.doc+'</b> chunk '+s.chunk+'<br>'+s.text.replace(/</g,'&lt;')+'</div>').join('')||'<p class="muted">No matching passages.</p>';
+  document.getElementById('sources').innerHTML=r.sources.map(s=>'<div class="src"><b>'+esc(s.doc)+'</b> chunk '+s.chunk+'<br>'+esc(s.text)+'</div>').join('')||'<p class="muted">No matching passages.</p>';
 }
 refresh();
 </script></body></html>`;
@@ -141,14 +164,28 @@ function send(res, code, body, type = 'application/json') {
 }
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', c => { data += c; if (data.length > 20e6) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (e) { reject(e); } });
+    let data = '', settled = false;
+    req.on('data', c => {
+      data += c;
+      if (data.length > 20e6 && !settled) { settled = true; const e = new Error('document too large (20 MB limit)'); e.status = 413; reject(e); req.destroy(); }
+    });
+    req.on('end', () => {
+      if (settled) return;
+      try { const v = JSON.parse(data || '{}'); resolve(v && typeof v === 'object' ? v : {}); }
+      catch { const e = new Error('request body was not valid JSON'); e.status = 400; reject(e); }
+    });
+    req.on('error', () => { if (!settled) { settled = true; const e = new Error('request failed'); e.status = 400; reject(e); } });
   });
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  const origin = req.headers.origin;
+  if (origin && req.method !== 'GET') {
+    let ok = false;
+    try { ok = new URL(origin).host === req.headers.host; } catch {}
+    if (!ok) return send(res, 403, { error: 'cross site requests are not accepted' });
+  }
   try {
     if (url.pathname === '/') return send(res, 200, PAGE, 'text/html');
     if (url.pathname === '/api/docs' && req.method === 'GET')
@@ -156,7 +193,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/docs' && req.method === 'POST') {
       const { name, text } = await readBody(req);
       if (!text || !String(text).trim()) return send(res, 400, { error: 'text required' });
-      const doc = { id: Date.now().toString(36), name: String(name || 'Untitled'), chunks: chunkText(text) };
+      const doc = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: String(name || 'Untitled'), chunks: chunkText(text) };
       db.docs.push(doc); save(db);
       return send(res, 200, { ok: true, id: doc.id, chunks: doc.chunks.length });
     }
@@ -175,7 +212,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { sources: search(question || '') });
     }
     if (url.pathname === '/api/ask' && req.method === 'POST') {
-      const { question, model } = await readBody(req);
+      const body = await readBody(req);
+      const question = String(body.question || '').trim();
+      const model = body.model ? String(body.model) : '';
+      if (!question) return send(res, 200, { answer: 'Ask a question first.', sources: [] });
       const sources = search(question || '');
       if (!sources.length)
         return send(res, 200, { answer: 'Nothing in the vault matches that question. Add more documents or ask it another way.', sources });
@@ -185,15 +225,20 @@ const server = http.createServer(async (req, res) => {
       const prompt = 'Answer the question using only the passages below. Cite passages like [1]. If the passages do not answer it, say so plainly.\n\nPassages:\n' + context + '\n\nQuestion: ' + question;
       try {
         const out = await ollama('/api/generate', { model, prompt, stream: false, options: { num_ctx: 8192, temperature: 0.2 } });
-        return send(res, 200, { answer: (out.response || '').trim(), sources });
+        const answer = (out.response || '').trim();
+        return send(res, 200, { answer: answer || ('The model returned nothing. Top matching passage from ' + sources[0].doc + ':\n\n' + sources[0].text), sources });
       } catch (e) {
         return send(res, 200, { answer: 'Ollama did not answer (' + e.message + '). Top matching passage from ' + sources[0].doc + ':\n\n' + sources[0].text, sources });
       }
     }
     send(res, 404, { error: 'not found' });
-  } catch (e) { send(res, 500, { error: e.message }); }
+  } catch (e) { if (!res.headersSent) send(res, e.status || 500, { error: e.message }); }
 });
 
+server.on('error', e => {
+  console.error(e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is already in use. Set VAULT_PORT to a free port.' : 'Could not start: ' + e.message);
+  process.exit(1);
+});
 server.listen(PORT, '127.0.0.1', () => {
   console.log('PARKS Vault at http://127.0.0.1:' + PORT);
   if (!process.env.VAULT_NO_OPEN) {

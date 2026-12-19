@@ -1,4 +1,4 @@
-// PARKS Sheet Ask 1.01
+// PARKS Sheet Ask 1.02
 // Ask exact questions of a CSV on your own machine.
 // The algorithm does the math. No model touches the numbers.
 // Nothing is uploaded.
@@ -25,7 +25,14 @@ function parseCSV(text) {
   if (field.length || row.length) { row.push(field); rows.push(row); }
   const clean = rows.filter(r => r.some(v => String(v).trim() !== ""));
   if (!clean.length) return { headers: [], records: [] };
-  const headers = clean[0].map((h, i) => String(h).trim() || ("column_" + (i + 1)));
+  const seen = new Map();
+  const headers = clean[0].map((h, i) => {
+    let name = String(h).trim() || ("column_" + (i + 1));
+    const n = (seen.get(name) || 0) + 1;
+    seen.set(name, n);
+    if (n > 1) name = name + " (" + n + ")";
+    return name;
+  });
   const records = clean.slice(1).map(r => {
     const o = {};
     headers.forEach((h, i) => { o[h] = r[i] === undefined ? "" : String(r[i]).trim(); });
@@ -36,7 +43,11 @@ function parseCSV(text) {
 
 function toNumber(v) {
   if (v === null || v === undefined) return null;
-  const t = String(v).trim().replace(/^\$/, "").replace(/,/g, "").replace(/%$/, "");
+  let t = String(v).trim();
+  let neg = false;
+  if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1).trim(); }
+  t = t.replace(/^-\$/, "-").replace(/^\$/, "").replace(/,/g, "").replace(/%$/, "").trim();
+  if (neg && t !== "" && !t.startsWith("-")) t = "-" + t;
   if (t === "" || t === "-") return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
@@ -70,7 +81,12 @@ function groupStats(records, groupCol, valueCol) {
     groups.get(k).push(r[valueCol]);
   }
   return [...groups.entries()].map(([group, vals]) => ({ group, rows: vals.length, stats: stats(vals) }))
-    .sort((a, b) => ((b.stats && b.stats.sum) || 0) - ((a.stats && a.stats.sum) || 0));
+    .sort((a, b) => {
+      if (!a.stats && !b.stats) return 0;
+      if (!a.stats) return 1;
+      if (!b.stats) return -1;
+      return b.stats.sum - a.stats.sum;
+    });
 }
 
 function analyze(csvText, valueCol, groupCol) {
@@ -105,34 +121,44 @@ select,input{padding:10px;font-size:15px}table{border-collapse:collapse;backgrou
 <p class="note">No model touches the numbers. Count, sum, mean, median, min, and max are computed exactly, the same way every time.</p></main>
 <script>
 const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 async function analyze(){const r=await fetch("/api/analyze",{method:"POST",headers:{"content-type":"application/json"},
 body:JSON.stringify({csv:$("csv").value,value:$("value").value,group:$("group").value})});
 const d=await r.json();if(!r.ok){$("out").textContent=d.error;return}
 for(const [id,allowNone] of [["value",false],["group",true]]){const cur=$(id).value;$(id).innerHTML=(allowNone?'<option value="">(none)</option>':"")+
-d.headers.map(h=>'<option>'+h.replace(/</g,"&lt;")+'</option>').join("");$(id).value=d.headers.includes(cur)?cur:(id==="value"?d.valueColumn:"")}
+d.headers.map(h=>'<option>'+esc(h)+'</option>').join("");$(id).value=d.headers.includes(cur)?cur:(id==="value"?d.valueColumn:"")}
 const f=n=>n==null?"n/a":Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
-let h='<div class="card"><b>'+d.rowCount+' rows</b> &middot; column: '+d.valueColumn;
+let h='<div class="card"><b>'+d.rowCount+' rows</b> &middot; column: '+esc(d.valueColumn);
 if(d.overall)h+='<table><tr><th>Count</th><th>Sum</th><th>Mean</th><th>Median</th><th>Min</th><th>Max</th></tr><tr><td>'+d.overall.count+'</td><td>'+f(d.overall.sum)+'</td><td>'+f(d.overall.mean)+'</td><td>'+f(d.overall.median)+'</td><td>'+f(d.overall.min)+'</td><td>'+f(d.overall.max)+'</td></tr></table>';
-else h+='<p>No numbers in that column. Top values:</p><table>'+d.top.map(t=>'<tr><td>'+t.value.replace(/</g,"&lt;")+'</td><td>'+t.count+'</td></tr>').join("")+'</table>';
-if(d.groups.length)h+='<h3>By '+d.groupColumn+'</h3><table><tr><th>Group</th><th>Rows</th><th>Sum</th><th>Mean</th></tr>'+
-d.groups.map(g=>'<tr><td>'+g.group.replace(/</g,"&lt;")+'</td><td>'+g.rows+'</td><td>'+f(g.stats&&g.stats.sum)+'</td><td>'+f(g.stats&&g.stats.mean)+'</td></tr>').join("")+'</table>';
+else h+='<p>No numbers in that column. Top values:</p><table>'+d.top.map(t=>'<tr><td>'+esc(t.value)+'</td><td>'+t.count+'</td></tr>').join("")+'</table>';
+if(d.groups.length)h+='<h3>By '+esc(d.groupColumn)+'</h3><table><tr><th>Group</th><th>Rows</th><th>Sum</th><th>Mean</th></tr>'+
+d.groups.map(g=>'<tr><td>'+esc(g.group)+'</td><td>'+g.rows+'</td><td>'+f(g.stats&&g.stats.sum)+'</td><td>'+f(g.stats&&g.stats.mean)+'</td></tr>').join("")+'</table>';
 $("out").innerHTML=h+'</div>'}
 $("go").onclick=analyze;$("csv").onchange=analyze;
 </script>`;
 
 function serve(port) {
   const server = http.createServer((req, res) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      let ok = false;
+      try { ok = new URL(origin).host === req.headers.host; } catch {}
+      if (!ok) { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "cross site requests are not accepted" })); return; }
+    }
     if (req.method === "GET" && req.url === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(PAGE); return;
     }
     if (req.method === "POST" && req.url === "/api/analyze") {
-      let body = "";
-      req.on("data", c => { body += c; if (body.length > 5e6) req.destroy(); });
+      let body = "", tooBig = false;
+      req.on("data", c => { body += c; if (body.length > 5e6 && !tooBig) { tooBig = true; res.writeHead(413, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "CSV too large (5 MB limit)" })); req.destroy(); } });
       req.on("end", () => {
+        if (tooBig) return;
         try {
           const d = JSON.parse(body || "{}");
+          if (!d || typeof d !== "object" || typeof d.csv !== "string") throw new Error("Paste a CSV with a header row.");
+          const result = analyze(d.csv, d.value, d.group);
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(analyze(d.csv || "", d.value, d.group)));
+          res.end(JSON.stringify(result));
         } catch (e) {
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: String(e.message || e) }));
@@ -142,7 +168,11 @@ function serve(port) {
     }
     res.writeHead(404); res.end("not found");
   });
-  server.listen(port, () => console.log("PARKS Sheet Ask: http://localhost:" + port));
+  server.on("error", e => {
+    console.error(e.code === "EADDRINUSE" ? "Port " + port + " is already in use. Set PORT to a free port." : "Could not start: " + e.message);
+    process.exit(1);
+  });
+  server.listen(port, "127.0.0.1", () => console.log("PARKS Sheet Ask: http://localhost:" + port));
   return server;
 }
 
@@ -161,11 +191,24 @@ function test() {
   assert.strictEqual(t.overall, null);
   assert.deepStrictEqual(t.top[0], { value: "red", count: 2 });
   assert.throws(() => analyze("", null, null), /No CSV/);
-  console.log("sheet-ask tests: 10 passed");
+  const dup = analyze("a,a\n1,2\n3,4", "a (2)", null);
+  assert.deepStrictEqual(dup.headers, ["a", "a (2)"]);
+  assert.strictEqual(dup.overall.sum, 6);
+  const acct = analyze('x,amt\na,"(1,200)"\nb,-$300\nc,$-50', "amt", null);
+  assert.strictEqual(acct.overall.count, 3);
+  assert.strictEqual(acct.overall.sum, -1550);
+  const gs = analyze("g,v\nneg,-10\nblank,foo", "v", "g");
+  assert.strictEqual(gs.groups[0].group, "neg");
+  assert.strictEqual(gs.groups[1].stats, null);
+  console.log("sheet-ask tests: 16 passed");
 }
 
 if (require.main === module) {
   if (process.argv.includes("--test")) test();
-  else serve(Number(process.env.PORT) || 4317);
+  else {
+    const port = process.env.PORT === undefined ? 4317 : Number(process.env.PORT);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { console.error("PORT must be a number from 1 to 65535."); process.exit(1); }
+    serve(port);
+  }
 }
 module.exports = { parseCSV, stats, topValues, groupStats, analyze, fmt };
