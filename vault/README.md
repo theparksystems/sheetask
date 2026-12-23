@@ -1,6 +1,6 @@
-# PARKS Vault 1.01
+# PARKS Vault 1.02
 
-Status: beta. Smoke checked Dec 16, 2026; 1.01 run end to end Dec 19, 2026 against a mock Ollama. Real Ollama still untested.
+Status: beta. Smoke checked Dec 16, 2026; 1.01 run end to end Dec 19, 2026 against a mock Ollama; 1.02 checked Dec 23, 2026 against a mock Ollama. Real Ollama still untested.
 
 Chat with your own files. Local only. Retrieval is keyword based, no embedding model, no database to install. Answers cite passages, and source passages are shown so you can check the work.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PARKS Vault 1.01: chat with your own files, local only. Node stdlib, no dependencies.
+// PARKS Vault 1.02: chat with your own files, local only. Node stdlib, no dependencies.
 // Launch: node vault.js  (opens http://127.0.0.1:8769)
 // Ollama optional: OLLAMA_HOST default http://127.0.0.1:11434
 const http = require('http');
@@ -192,8 +192,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { docs: db.docs.map(d => ({ id: d.id, name: d.name, chunks: d.chunks.length })) });
     if (url.pathname === '/api/docs' && req.method === 'POST') {
       const { name, text } = await readBody(req);
-      if (!text || !String(text).trim()) return send(res, 400, { error: 'text required' });
-      const doc = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: String(name || 'Untitled'), chunks: chunkText(text) };
+      if (typeof text !== 'string' || !text.trim()) return send(res, 400, { error: 'text required' });
+      const doc = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: typeof name === 'string' && name ? name : 'Untitled', chunks: chunkText(text) };
       db.docs.push(doc); save(db);
       return send(res, 200, { ok: true, id: doc.id, chunks: doc.chunks.length });
     }

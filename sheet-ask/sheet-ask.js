@@ -1,4 +1,4 @@
-// PARKS Sheet Ask 1.02
+// PARKS Sheet Ask 1.03
 // Ask exact questions of a CSV on your own machine.
 // The algorithm does the math. No model touches the numbers.
 // Nothing is uploaded.
@@ -25,12 +25,15 @@ function parseCSV(text) {
   if (field.length || row.length) { row.push(field); rows.push(row); }
   const clean = rows.filter(r => r.some(v => String(v).trim() !== ""));
   if (!clean.length) return { headers: [], records: [] };
-  const seen = new Map();
+  const used = new Set();
   const headers = clean[0].map((h, i) => {
     let name = String(h).trim() || ("column_" + (i + 1));
-    const n = (seen.get(name) || 0) + 1;
-    seen.set(name, n);
-    if (n > 1) name = name + " (" + n + ")";
+    if (used.has(name)) {
+      let n = 2;
+      while (used.has(name + " (" + n + ")")) n++;
+      name = name + " (" + n + ")";
+    }
+    used.add(name);
     return name;
   });
   const records = clean.slice(1).map(r => {
@@ -200,7 +203,11 @@ function test() {
   const gs = analyze("g,v\nneg,-10\nblank,foo", "v", "g");
   assert.strictEqual(gs.groups[0].group, "neg");
   assert.strictEqual(gs.groups[1].stats, null);
-  console.log("sheet-ask tests: 16 passed");
+  const col = analyze("a,a,a (2)\n1,2,3\n4,5,6", "a (2)", null);
+  assert.deepStrictEqual(col.headers, ["a", "a (2)", "a (2) (2)"]);
+  assert.strictEqual(col.overall.sum, 7);
+  assert.deepStrictEqual(Object.values(parseCSV("a,a,a (2)\n1,2,3").records[0]), ["1", "2", "3"]);
+  console.log("sheet-ask tests: 19 passed");
 }
 
 if (require.main === module) {

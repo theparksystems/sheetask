@@ -9,7 +9,7 @@ runs on your machine.
 Status: beta. The two modes keep their own honest labels below,
 because they were tested differently.
 
-## Numbers: Sheet Ask 1.02
+## Numbers: Sheet Ask 1.03
 
 Exact answers from a CSV. Paste one, pick a number column, get count,
 sum, mean, median, min, and max, plus the same numbers grouped by
@@ -21,9 +21,9 @@ blank cells.
 
 Then open http://localhost:4317. Test: `node sheet-ask/sheet-ask.js --test`
 
-Beta, self tested Dec 15 and 16, 2026, and again Dec 19, 2026 (1.02: empty CSV no longer kills the server, duplicate headers and accounting negatives handled, localhost only). Not yet graded by Ian on his laptop. Details in `sheet-ask/README.md`.
+Beta, self tested Dec 15 and 16, 2026, again Dec 19, 2026 (1.02: empty CSV no longer kills the server, duplicate headers and accounting negatives handled, localhost only), and again Dec 23, 2026 (1.03: a renamed duplicate header can no longer collide with a real column and silently drop its values). Not yet graded by Ian on his laptop. Details in `sheet-ask/README.md`.
 
-## Documents: PARKS Vault 1.01
+## Documents: PARKS Vault 1.02
 
 Chat with your own files, local only. Keyword retrieval, no embedding
 model and no database to install. Answers cite passages, and the
@@ -35,7 +35,7 @@ Browser opens at http://127.0.0.1:8769. Ollama optional but
 recommended. Documents live in `vault/data/vault.json`; delete that
 file to wipe the vault.
 
-Beta. Smoke checked Dec 16, 2026, and run end to end Dec 19, 2026 against a mock Ollama (1.01: OLLAMA_HOST host:port form works, document names cannot inject markup, cross site writes refused). Real Ollama still untested.
+Beta. Smoke checked Dec 16, 2026, run end to end Dec 19, 2026 against a mock Ollama (1.01: OLLAMA_HOST host:port form works, document names cannot inject markup, cross site writes refused), and checked again Dec 23, 2026 against a mock Ollama (1.02: a document body that is not text is refused instead of being stored as junk). Real Ollama still untested.
 Details in `vault/README.md`.
 
 ## Why they're together
